@@ -1,0 +1,73 @@
+<!doctype html><html lang="en"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1"><title>Trade Tracker</title>
+<style>
+body{font:16px/1.5 system-ui,sans-serif;background:#f3f6f5;color:#14302b;max-width:760px;margin:auto;padding:16px}
+h1,h2{color:#0b5d4b}div{overflow-x:auto}table{width:100%;border-collapse:collapse;background:#fff}
+td,th{padding:8px;border-bottom:1px solid #d5e0dd;text-align:left}
+input,select,button{font:inherit;padding:6px;margin:3px}.over{background:#ffe1d6}
+</style></head><body>
+<h1>Commodity Trade Tracker</h1>
+<h2>Positions</h2><div><table id="pos"></table></div>
+<h2>Risk (1-day, 95%, simulated price history)</h2><div><table id="risk"></table></div>
+<h2>Add or edit a trade</h2>
+<form id="form">
+<select id="commodity_id" aria-label="Commodity"><option value="1">Gold</option><option value="2">Crude</option><option value="3">Wheat</option></select>
+<select id="side" aria-label="Side"><option>BUY</option><option>SELL</option></select>
+<input id="quantity" type="number" step="any" min="0.01" placeholder="Quantity" required>
+<input id="price" type="number" step="any" min="0.01" placeholder="Price" required>
+<button>Save trade</button> <button type="reset">Clear</button>
+</form>
+<h2>Trades</h2><div><table id="list"></table></div>
+<h2>Ask the risk assistant</h2>
+<form id="chat"><input id="q" minlength="3" maxlength="500" placeholder="What is VaR?" required> <button>Ask</button></form>
+<p id="answer" aria-live="polite"></p>
+<script>
+const $=id=>document.getElementById(id); let editing=null;
+async function api(url,method='GET',body){
+  const r=await fetch(url,{method,headers:{'Content-Type':'application/json'},body:body&&JSON.stringify(body)});
+  if(!r.ok){alert('Request failed. Check the values and try again.');throw new Error(r.status)}
+  return r.json();
+}
+function row(table,cells,tag='td'){
+  const tr=table.insertRow();
+  for(const c of cells){const td=document.createElement(tag);td.append(c);tr.append(td)}
+  return tr;
+}
+function button(text,fn){const b=document.createElement('button');b.textContent=text;b.onclick=fn;return b}
+async function load(){
+  const [positions,trades]=await Promise.all([api('/positions'),api('/trades')]);
+  const risk=await api('/risk');$('risk').textContent='';
+  row($('risk'),['Commodity','Realised P&L','Unrealised P&L','VaR','Expected shortfall','Backtest'],'th');
+  for(const k of risk)row($('risk'),[k.name,k.realized.toFixed(2),k.unrealized.toFixed(2),k.var95.toFixed(2),k.es95.toFixed(2),
+    k.backtest.exceptions+'/'+k.backtest.days+(k.backtest.passes?' pass':' fail')]);
+  $('pos').textContent='';$('list').textContent='';
+  row($('pos'),['Commodity','Net qty','Market price','Limit','Profit/loss',''],'th');
+  for(const p of positions){
+    const tr=row($('pos'),[p.name+(p.over_limit?' (over limit)':''),p.net_quantity,p.market_price,p.position_limit,p.profit_loss.toFixed(2),
+      button('Change',async()=>{
+        const m=prompt('Market price',p.market_price);if(m===null)return;
+        const l=prompt('Position limit',p.position_limit);if(l===null)return;
+        await api('/commodities/'+p.id,'PUT',{market_price:+m,position_limit:+l});load()})]);
+    if(p.over_limit)tr.className='over';
+  }
+  row($('list'),['Commodity','Side','Qty','Price',''],'th');
+  for(const t of trades){
+    const box=document.createElement('span');
+    box.append(button('Edit',()=>{editing=t.id;
+      $('commodity_id').value=positions.find(p=>p.name===t.commodity).id;
+      for(const k of ['side','quantity','price'])$(k).value=t[k]}),
+      button('Delete',async()=>{if(confirm('Delete this trade?')){await api('/trades/'+t.id,'DELETE');$('form').reset();load()}}));
+    row($('list'),[t.commodity,t.side,t.quantity,t.price,box]);
+  }
+}
+$('form').onreset=()=>editing=null;
+$('form').onsubmit=async e=>{e.preventDefault();
+  await api(editing?'/trades/'+editing:'/trades',editing?'PUT':'POST',
+    {commodity_id:+$('commodity_id').value,side:$('side').value,quantity:+$('quantity').value,price:+$('price').value});
+  $('form').reset();load()};
+document.getElementById('chat').onsubmit=async e=>{e.preventDefault();
+  $('answer').textContent='Thinking...';
+  try{$('answer').textContent=(await api('/ask','POST',{question:$('q').value})).answer}
+  catch{$('answer').textContent='The AI service did not respond. Check that it is running.'}};
+load();
+</script></body></html>
